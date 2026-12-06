@@ -4,7 +4,7 @@ FROM rust:1-slim
 
 RUN rustup component add rustfmt clippy \
     && apt-get update \
-    && apt-get install -y --no-install-recommends make procps \
+    && apt-get install -y --no-install-recommends make procps python3 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
