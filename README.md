@@ -1,89 +1,90 @@
-# [System Name]
+# TCP Echo Server in Rust
 
-[Brief 1-sentence summary of what this system does.]
+The echo server from [tcp-server-c](https://github.com/implement-from-scratch/tcp-server-c), ported to Rust with no dependencies: one thread, non-blocking `std::net` sockets, and edge-triggered `epoll` called through hand-written FFI. Connections are owned by a map, so closing one is dropping it. It is an educational implementation, not meant for production use.
 
 ## Architecture Overview
 
-[High-level description of the system components. Explain the main modules, their responsibilities, and how they interact with each other.]
+```text
++-------------+     +----------------+     +--------------------+
+| main.rs     | --> | server.rs      | --> | connection.rs      |
+| args,       |     | epoll loop,    |     | buffer, fill,      |
+| signals     |     | accept, close  |     | flush, pump        |
++-------------+     +----------------+     +--------------------+
+                            |
+                            v
+                    +----------------+
+                    | sys.rs         |   extern "C": epoll_*, signal
+                    | Epoll, signals |
+                    +----------------+
+```
+
+- **`src/sys.rs`**: `epoll_create1`, `epoll_ctl`, `epoll_wait`, `close`, and `signal`, declared with `extern "C"`; the packed `epoll_event` layout; an `Epoll` type that closes its descriptor on drop. All of the program's `unsafe` code is here.
+- **`src/connection.rs`**: `Connection<S: Read + Write>`, one 4 KiB buffer per client, and `pump`, which reads and writes until neither makes progress. Unit tests drive it with a scripted fake stream.
+- **`src/server.rs`**: the event loop; a `HashMap<RawFd, Connection<TcpStream>>` owns every client.
+- **`src/main.rs`**: the port argument, the stop-signal handler, the exit code.
 
 ## Memory Layout
 
-[This is a mandatory section. Use a text-based diagram (ASCII) to show:
-- Pointer relationships
-- Data structure padding
-- Segment usage (stack, heap, etc.)
-- Memory alignment considerations
+```text
+server::run (stack)
++------------------------------+
+| listener: TcpListener        | --> listening socket (fd)
+| epoll: Epoll { fd }          | --> epoll instance (closed on drop)
+| events: [EpollEvent; 128]    |     12 bytes each on x86-64 (packed):
+|                              |     | events u32 | data u64 (token) |
+| connections: HashMap ------------+
++------------------------------+   |
+                                   v
+        key: RawFd    value: Connection<TcpStream>
+        +------+      +--------------------------------------+
+        |  5   | ---> | stream: TcpStream (owns fd 5)        |
+        |  6   |      | buf: Box<[u8; 4096]> ---------------------> heap:
+        | ...  |      | start, end                           |     [ sent | waiting | free ]
+        +------+      | state: Open | PeerClosed             |     0   start      end   4096
+                      | bytes_received, bytes_sent           |
+                      +--------------------------------------+
+```
 
-Example format:
-```
-+------------------+
-| Stack Frame      |
-| - local vars     |
-| - return addr    |
-+------------------+
-| Heap             |
-| - malloc'd data  |
-+------------------+
-```
-]
+Removing an entry drops the `Connection`: the buffer is freed and the socket closed. When `run` returns, the map, the epoll instance, and the listener are dropped in turn, closing every descriptor.
 
 ## How it Works
 
-[Step-by-step walkthrough of the primary logic flow. For example:
-- "From Socket Listen to Request Handle"
-- "From Input Parsing to Output Generation"
-- "From Memory Allocation to Deallocation"
-
-Break down the flow into clear, numbered steps that explain the educational core of the system.]
+1. **Listen**: `TcpListener::bind`, made non-blocking, registered with epoll under a reserved token.
+2. **Accept**: accept until "would block"; each stream is made non-blocking, registered edge-triggered with its descriptor as the token, and stored in the map.
+3. **Pump**: on an event, read until the socket is empty or the buffer full, write until the buffer is empty or the socket full, and repeat while either moved bytes.
+4. **Re-arm**: ask epoll for input while the client may send, and output while bytes are waiting.
+5. **Close**: on an error, or once the client has closed its side and every byte is echoed, remove the connection from the map.
+6. **Stop**: SIGINT or SIGTERM sets an atomic flag; the loop (which wakes at least once a second) exits and everything is dropped.
 
 ## Building and Testing
 
-Requires a C11 compiler and `make` (CI runs on Ubuntu). `scripts/setup.sh`
-installs the other tools at the versions CI uses, or use the Dockerfile:
-`make docker-check`, or open the repository in a dev container.
+Linux only (`epoll`). Requires a stable Rust toolchain.
 
 ```bash
-make build                # ./app
-make test                 # unit tests: every tests/test_*.c is one program
-make test-one T=example   # one unit test
-make integration-test     # tests/integration.sh against the built program
-make check                # format-check, cppcheck, unit and integration tests
-make sanitize             # tests under AddressSanitizer and UBSan
-make valgrind             # tests and the program under valgrind
-make coverage             # build with --coverage and write .gcov files
-make docker-check         # check and sanitize inside the Dockerfile's image
+make build                 # ./tcp_server (release)
+./tcp_server 8080          # then: nc localhost 8080
+make test                  # unit tests and integration tests
+make integration-test      # only the tests against the real binary
+make check                 # rustfmt, clippy (warnings are errors), tests
+make docker-check          # make check inside the Dockerfile's image
 ```
 
-Run `make check` before every pull request. Formatting uses clang-format
-18.1.8 (`pipx install clang-format==18.1.8`), the version CI pins, with the
-rules in `.clang-format`.
+## Documentation
 
-CI (`.github/workflows/ci.yml`) runs clang-format and cppcheck, builds and
-tests with gcc and clang, runs the tests under ASan and UBSan and under
-valgrind, and runs `make docker-check`. `security.yml` runs CodeQL.
-`rust-ci.yml` runs `cargo fmt`, `clippy`, and `cargo test` when the
-repository has a `Cargo.toml`.
+The guide in [docs/](docs/README.md) explains the port chapter by chapter:
 
----
+1. [From C to Rust](docs/01_from_c_to_rust.md)
+2. [Talking to the Kernel](docs/02_talking_to_the_kernel.md)
+3. [Sockets with std](docs/03_sockets_with_std.md)
+4. [The Connection](docs/04_the_connection.md)
+5. [The Event Loop](docs/05_the_event_loop.md)
+6. [Signals and Shutdown](docs/06_signals_and_shutdown.md)
+7. [Testing](docs/07_testing.md)
 
-<!--
-Template notes: delete this comment block in your repository.
+## Limitations
 
-Starting a new guide from this template:
-1. Replace src/example.c, src/main.c, include/example.h, and
-   tests/test_example.c with your code. Set TARGET in the Makefile.
-2. Fill in every section above. "Memory Layout" is mandatory.
-3. Write chapters as docs/NN_snake_case_title.md and list them in
-   docs/README.md under "## Part N: ..." headings. The website reads that
-   file to build the guide's roadmap.
-4. For a Rust project, add Cargo.toml and delete ci.yml if there is no C.
-5. Add the repository name to website/config/repos.ts to publish it.
+Echo only, IPv4 only, one thread. A stop signal that arrives just before `epoll_wait` is noticed within a second rather than at once (chapter 6 describes `signalfd` and the self-pipe trick).
 
-A guide is done when:
-- `make check`, `make sanitize`, and `make valgrind` pass in CI.
-- Tests fail when the code is wrong: they assert, they cover error paths,
-  and an end-to-end test runs the real program.
-- Every chapter points to the source file it explains, and the code shown
-  in a chapter matches the code in src/.
-- The README describes only commands and features that exist.
--->
+## License
+
+MIT. See [LICENSE](LICENSE).
