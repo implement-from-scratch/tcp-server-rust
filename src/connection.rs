@@ -241,6 +241,24 @@ mod tests {
     }
 
     #[test]
+    fn stops_when_the_socket_has_nothing_more() {
+        // "Would block" ends this round; the next event's pump continues.
+        let stream = FakeStream::new(
+            vec![
+                Input::Data(b"first ".to_vec()),
+                Input::WouldBlock,
+                Input::Data(b"second".to_vec()),
+            ],
+            usize::MAX,
+        );
+        let mut conn = Connection::new(stream);
+        conn.pump().unwrap();
+        assert_eq!(conn.stream().output, b"first ");
+        conn.pump().unwrap();
+        assert_eq!(conn.stream().output, b"first second");
+    }
+
+    #[test]
     fn retries_interrupted_calls() {
         let stream = FakeStream::new(vec![Input::Interrupted, Input::Data(b"abc".to_vec())], usize::MAX);
         let mut conn = Connection::new(stream);
