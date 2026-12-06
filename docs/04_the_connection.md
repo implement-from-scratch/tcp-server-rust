@@ -28,6 +28,7 @@ if self.end == BUF_SIZE {
     if self.start == 0 {
         break; // full: stop reading until some is sent
     }
+    // Slide the unsent bytes to the front to make room.
     self.buf.copy_within(self.start..self.end, 0);
     self.end -= self.start;
     self.start = 0;
@@ -54,6 +55,8 @@ pub fn pump(&mut self) -> io::Result<()> {
         if self.has_pending() {
             return Ok(()); // the socket is full: wait for EPOLLOUT
         }
+        // Writing can free a full buffer, so data may still be waiting
+        // in the socket even when this round read nothing.
         if read == 0 && written == 0 {
             return Ok(());
         }

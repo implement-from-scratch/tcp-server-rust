@@ -37,12 +37,16 @@ const LISTENER: u64 = u64::MAX;
 
 ```rust
 while sys::running() {
+    // Wake at least once a second to notice a stop signal that arrived
+    // just before epoll_wait started.
     let n = match epoll.wait(&mut events, 1000) {
         Ok(n) => n,
         Err(e) if e.kind() == ErrorKind::Interrupted => continue,
         Err(e) => return Err(e),
     };
     for event in &events[..n] {
+        // Copy the fields out: references into a packed struct are not
+        // allowed, because they might be misaligned.
         let (token, flags) = (event.data, event.events);
         if token == LISTENER {
             accept_all(&listener, &epoll, &mut connections);
@@ -63,7 +67,10 @@ let close = if flags & EPOLLERR != 0 {
 } else {
     match conn.pump() {
         Err(_) => true,
+        // Everything the client sent has been echoed, and it will send
+        // no more.
         Ok(()) if conn.is_finished() => true,
+        // Both directions are shut: what is left can never be delivered.
         Ok(()) if flags & EPOLLHUP != 0 && conn.state() == State::PeerClosed => true,
         Ok(()) => epoll.modify(fd, conn.interest(), fd as u64).is_err(),
     }

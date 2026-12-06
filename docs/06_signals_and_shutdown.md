@@ -16,6 +16,7 @@ A handler address is passed as an integer, which is how the C function's `sighan
 static RUNNING: AtomicBool = AtomicBool::new(true);
 
 extern "C" fn on_stop_signal(_signum: c_int) {
+    // Storing to an atomic is async-signal-safe; almost nothing else is.
     RUNNING.store(false, Ordering::SeqCst);
 }
 ```

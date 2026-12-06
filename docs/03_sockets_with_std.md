@@ -27,8 +27,8 @@ In C, a non-blocking `read` with nothing to read returns -1 with `errno` set to 
 
 ```rust
 match self.stream.read(&mut self.buf[self.end..]) {
-    Ok(0) => { /* the client closed its side */ }
-    Ok(n) => { /* n bytes arrived */ }
+    Ok(0) => { ...the client closed its side... }
+    Ok(n) => { ...n bytes arrived... }
     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
     Err(e) if e.kind() == ErrorKind::Interrupted => continue,
     Err(e) => return Err(e),
@@ -62,7 +62,9 @@ match listener.accept() {
 
 ```rust
 let fd = stream.as_raw_fd();
-epoll.add(fd, EPOLLIN | EPOLLET, fd as u64)?;
+if epoll.add(fd, EPOLLIN | EPOLLET, fd as u64).is_err() {
+    continue;
+}
 ```
 
 `as_raw_fd` (from the `AsRawFd` trait) only lends the number; the `TcpStream` still owns the socket. Registering the number with epoll does not transfer ownership either, which is why the server must keep the stream alive in its map for as long as the descriptor is registered (chapter 5).

@@ -22,6 +22,7 @@ enum Input {
     Fail,
 }
 
+...
 struct FakeStream {
     input: VecDeque<Input>,
     output: Vec<u8>,
