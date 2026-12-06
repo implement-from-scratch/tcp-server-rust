@@ -1,0 +1,13 @@
+[package]
+name = "tcp-server-rust"
+version = "0.1.0"
+edition = "2021"
+description = "The tcp-server-c echo server ported to Rust: epoll through FFI, non-blocking std sockets"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "tcp_server"
+path = "src/main.rs"
+
+[dependencies]
