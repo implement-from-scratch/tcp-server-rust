@@ -243,9 +243,13 @@ mod tests {
     #[test]
     fn stops_when_the_socket_has_nothing_more() {
         // "Would block" ends this round; the next event's pump continues.
+        // After writing, pump looks at the socket once more (writing may
+        // have freed a full buffer), so it takes two would-blocks in a row
+        // to end the round.
         let stream = FakeStream::new(
             vec![
                 Input::Data(b"first ".to_vec()),
+                Input::WouldBlock,
                 Input::WouldBlock,
                 Input::Data(b"second".to_vec()),
             ],
